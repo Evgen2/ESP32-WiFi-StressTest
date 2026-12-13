@@ -3,10 +3,11 @@
  * @brief Continuous Bench Tester firmware for ESP32-WiFi-StressTest.
  *
  * Runs continuous cold WPA2 + DHCP connection cycles and UDP packet-loss bursts
- * against the DUT, reporting PASS/FAIL status via Serial, LED, and UDP feedback.
+ * against the DUT, tracks cumulative statistics per DUT MAC address (BSSID),
+ * and reports PASS/FAIL status via Serial, LED, and UDP feedback.
  *
  * Diagnostic methodology and test suite co-developed with Google Gemini (AI assistant).
- * Repository: hhttps://github.com/Evgen2/ESP32-WiFi-StressTest
+ * Repository: https://github.com/Evgen2/ESP32-WiFi-StressTest
  */
 
 #include <Arduino.h>
@@ -18,11 +19,41 @@ const char* TARGET_PASS = "12345678";
 const uint16_t UDP_PORT = 4210;
 const int LED_PIN = 2;
 
-const int CYCLES_PER_BATCH = 5;   // Циклов в одной серии (занимает ~6-8 сек)
-const int PACKETS_PER_CYCLE = 50; // Пакетов в каждом цикле
+const int CYCLES_PER_BATCH = 5;
+const int PACKETS_PER_CYCLE = 50;
 
 WiFiUDP udp;
-uint32_t batchNumber = 0;
+
+// Накопительная статистика для текущего DUT (сбрасывается при смене BSSID)
+struct DutStats {
+  uint8_t bssid[6] = {0};
+  bool hasBssid = false;
+  uint32_t batchesTotal = 0;
+  uint32_t batchesPassed = 0;
+  uint32_t cyclesTotal = 0;
+  uint32_t cyclesSuccess = 0;
+  uint32_t packetsSent = 0;
+  uint32_t packetsReceived = 0;
+  uint32_t dhcpTimeSum = 0;
+  uint32_t dhcpTimeMin = UINT32_MAX;
+  uint32_t dhcpTimeMax = 0;
+  int64_t rssiSum = 0;
+
+  void reset(const uint8_t* newBssid) {
+    memcpy(bssid, newBssid, 6);
+    hasBssid = true;
+    batchesTotal = 0;
+    batchesPassed = 0;
+    cyclesTotal = 0;
+    cyclesSuccess = 0;
+    packetsSent = 0;
+    packetsReceived = 0;
+    dhcpTimeSum = 0;
+    dhcpTimeMin = UINT32_MAX;
+    dhcpTimeMax = 0;
+    rssiSum = 0;
+  }
+} stats;
 
 void sendResultToDut(IPAddress serverIP, const char* resultMsg) {
   udp.begin(UDP_PORT);
@@ -66,14 +97,11 @@ void setup() {
 }
 
 void loop() {
-  batchNumber++;
-  Serial.printf("\n================ СЕРИЯ #%lu ================\n", batchNumber);
-
-  int successConnections = 0;
-  uint32_t totalConnectMs = 0;
-  int totalPacketsSent = 0;
-  int totalPacketsReceived = 0;
-  int32_t rssiSum = 0;
+  int batchSuccess = 0;
+  uint32_t batchConnectMs = 0;
+  int batchPacketsSent = 0;
+  int batchPacketsReceived = 0;
+  int32_t batchRssiSum = 0;
   IPAddress lastServerIP;
 
   for (int cycle = 1; cycle <= CYCLES_PER_BATCH; cycle++) {
@@ -97,25 +125,48 @@ void loop() {
     uint32_t connectDuration = millis() - tStart;
 
     if (!connected) {
+      if (stats.hasBssid) stats.cyclesTotal++;
       Serial.printf("[%d/%d] [FAIL] Срыв подключения/DHCP! Статус: %d (%lu мс)\n",
                     cycle, CYCLES_PER_BATCH, WiFi.status(), connectDuration);
       continue;
     }
 
+    // Проверяем MAC-адрес (BSSID) подключённого DUT
+    uint8_t* currentBssid = WiFi.BSSID();
+    if (currentBssid != nullptr) {
+      if (!stats.hasBssid || memcmp(stats.bssid, currentBssid, 6) != 0) {
+        stats.reset(currentBssid);
+        Serial.printf("\n>>> ОБНАРУЖЕН НОВЫЙ DUT [MAC: %02X:%02X:%02X:%02X:%02X:%02X] — СТАТИСТИКА СБРОШЕНА <<<\n",
+                      currentBssid[0], currentBssid[1], currentBssid[2],
+                      currentBssid[3], currentBssid[4], currentBssid[5]);
+      }
+    }
+
     WiFi.setSleep(false);
-    successConnections++;
-    totalConnectMs += connectDuration;
     int8_t rssi = WiFi.RSSI();
-    rssiSum += rssi;
     lastServerIP = WiFi.gatewayIP();
+
+    // Обновляем статистику серии и общую статистику DUT
+    batchSuccess++;
+    batchConnectMs += connectDuration;
+    batchRssiSum += rssi;
+
+    stats.cyclesTotal++;
+    stats.cyclesSuccess++;
+    stats.dhcpTimeSum += connectDuration;
+    if (connectDuration < stats.dhcpTimeMin) stats.dhcpTimeMin = connectDuration;
+    if (connectDuration > stats.dhcpTimeMax) stats.dhcpTimeMax = connectDuration;
+    stats.rssiSum += rssi;
 
     udp.begin(UDP_PORT);
     int rxCount = 0;
 
     for (int p = 0; p < PACKETS_PER_CYCLE; p++) {
-      totalPacketsSent++;
+      batchPacketsSent++;
+      stats.packetsSent++;
+
       char msg[24];
-      snprintf(msg, sizeof(msg), "PING_%lu_%d_%d", batchNumber, cycle, p);
+      snprintf(msg, sizeof(msg), "PING_%lu_%d_%d", stats.batchesTotal + 1, cycle, p);
 
       udp.beginPacket(lastServerIP, UDP_PORT);
       udp.write((uint8_t*)msg, strlen(msg));
@@ -127,7 +178,8 @@ void loop() {
           char reply[32];
           if (udp.read(reply, sizeof(reply) - 1) > 0) {
             rxCount++;
-            totalPacketsReceived++;
+            batchPacketsReceived++;
+            stats.packetsReceived++;
           }
           break;
         }
@@ -141,32 +193,51 @@ void loop() {
                   cycle, CYCLES_PER_BATCH, connectDuration, rssi, rxCount, PACKETS_PER_CYCLE);
   }
 
-  // Если ни одного подключения не было (DUT выключен или перезагружается)
-  if (successConnections == 0) {
+  // Если ни одного подключения не было (DUT выключен или в ресете)
+  if (batchSuccess == 0) {
     Serial.println("DUT не отвечает / не найден в эфире. Ожидание...");
     WiFi.disconnect(true, true);
-    blinkLed(2000, 1000); // Редкое мигание в режиме ожидания
+    blinkLed(2000, 1000);
     return;
   }
 
-  float lossPercent = totalPacketsSent > 0
-                        ? 100.0f * (totalPacketsSent - totalPacketsReceived) / totalPacketsSent
-                        : 100.0f;
-  uint32_t avgConnectMs = totalConnectMs / successConnections;
-  int avgRssi = rssiSum / successConnections;
+  stats.batchesTotal++;
 
-  bool batchPass = (successConnections == CYCLES_PER_BATCH &&
-                    avgConnectMs < 2500 &&
-                    lossPercent <= 2.0f &&
-                    avgRssi > -75);
+  float batchLoss = batchPacketsSent > 0
+                      ? 100.0f * (batchPacketsSent - batchPacketsReceived) / batchPacketsSent
+                      : 100.0f;
+  uint32_t batchAvgDhcp = batchConnectMs / batchSuccess;
+  int batchAvgRssi = batchRssiSum / batchSuccess;
 
-  Serial.println("------------------------------------------");
-  Serial.printf("Серия #%lu ИТОГ: Conn %d/%d | DHCP ср: %lu мс | Потери: %.1f%% | RSSI ср: %d dBm\n",
-                batchNumber, successConnections, CYCLES_PER_BATCH, avgConnectMs, lossPercent, avgRssi);
-  Serial.printf("ВЕРДИКТ СЕРИИ: %s\n", batchPass ? "[ PASS ]" : "[ FAIL ]");
-  Serial.println("------------------------------------------");
+  bool batchPass = (batchSuccess == CYCLES_PER_BATCH &&
+                    batchAvgDhcp < 2500 &&
+                    batchLoss <= 2.0f &&
+                    batchAvgRssi > -75);
 
-  // Передаём вердикт текущей серии на DUT
+  if (batchPass) stats.batchesPassed++;
+
+  // Расчёт общей статистики по текущему DUT
+  float totalLoss = stats.packetsSent > 0
+                      ? 100.0f * (stats.packetsSent - stats.packetsReceived) / stats.packetsSent
+                      : 0.0f;
+  uint32_t totalAvgDhcp = stats.cyclesSuccess > 0 ? stats.dhcpTimeSum / stats.cyclesSuccess : 0;
+  int totalAvgRssi = stats.cyclesSuccess > 0 ? stats.rssiSum / stats.cyclesSuccess : 0;
+
+  Serial.println("==========================================");
+  Serial.printf("СЕРИЯ #%lu: %s | Conn %d/%d | DHCP: %lu мс | Loss: %.1f%% | RSSI: %d dBm\n",
+                stats.batchesTotal, batchPass ? "[ PASS ]" : "[ FAIL ]",
+                batchSuccess, CYCLES_PER_BATCH, batchAvgDhcp, batchLoss, batchAvgRssi);
+  Serial.printf("ИТОГО ПО DUT [%02X:%02X:%02X:%02X:%02X:%02X]:\n",
+                stats.bssid[0], stats.bssid[1], stats.bssid[2],
+                stats.bssid[3], stats.bssid[4], stats.bssid[5]);
+  Serial.printf("  Серии PASS:   %lu / %lu\n", stats.batchesPassed, stats.batchesTotal);
+  Serial.printf("  Циклы OK:     %lu / %lu\n", stats.cyclesSuccess, stats.cyclesTotal);
+  Serial.printf("  DHCP (м/с/м): %lu / %lu / %lu мс\n", stats.dhcpTimeMin, totalAvgDhcp, stats.dhcpTimeMax);
+  Serial.printf("  Общие потери: %.2f%% (%lu/%lu) | Ср. RSSI: %d dBm\n",
+                totalLoss, stats.packetsSent - stats.packetsReceived, stats.packetsSent, totalAvgRssi);
+  Serial.println("==========================================");
+
+  // Отправка вердикта серии на DUT
   WiFi.disconnect(true, true);
   delay(200);
   WiFi.begin(TARGET_SSID, TARGET_PASS);
@@ -179,11 +250,10 @@ void loop() {
   }
   WiFi.disconnect(true, true);
 
-  // Показываем результат серии светодиодом 3 секунды перед началом следующей серии
   if (batchPass) {
-    digitalWrite(LED_PIN, HIGH); // Горит ровно 3 сек = PASS
-    delay(10000);
+    digitalWrite(LED_PIN, HIGH);
+    delay(3000);
   } else {
-    blinkLed(10000, 150);         // Часто мигает 3 сек = FAIL
+    blinkLed(3000, 150);
   }
 }
