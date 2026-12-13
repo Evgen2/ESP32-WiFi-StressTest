@@ -25,18 +25,18 @@ L-- tester/
 
 ## How It Works
 The setup uses two ESP32 boards placed ~0.5–1 m apart:
-1. **DUT (`env:dut`):** Runs at `240 MHz`, `WIFI_PS_NONE` (`WiFi.setSleep(false)`), and maximum TX power (`19.5 dBm`), hosting a SoftAP (`ESP_RF_TEST`) and a UDP echo server on port `4210`. Monitors brownout resets and client disconnects.
-2. **Tester (`env:tester`):** Continuously runs 5-cycle test batches. Each cycle performs a cold WPA2 + DHCP connection from scratch, measures IP acquisition latency and RSSI, and bursts 50 UDP ping packets to measure packet loss. After each batch, it sends `RESULT:PASS` or `RESULT:FAIL` back to the DUT.
+1. **DUT (`dut/`):** Runs at `240 MHz`, `WIFI_PS_NONE` (`WiFi.setSleep(false)`), and maximum TX power (`19.5 dBm`), hosting a SoftAP (`ESP_RF_TEST`) and a UDP echo server on port `4210`. Monitors brownout resets and client disconnects.
+2. **Tester (`tester/`):** Continuously runs 5-cycle test batches. Each cycle performs a cold WPA2 + DHCP connection from scratch, measures IP acquisition latency and RSSI, and bursts 50 UDP ping packets to measure packet loss. After each batch, it sends `RESULT:PASS` or `RESULT:FAIL` back to the DUT.
 
 ## Building and Uploading (PlatformIO)
 Connect both boards via USB and flash each environment to its corresponding COM port:
 
 ```bash
 # Flash the reference Tester board
-pio run -e tester -t upload --upload-port COM4
+pio run -d tester -t upload --upload-port COM4
 
 # Flash the Device Under Test (DUT)
-pio run -e dut -t upload --upload-port COM3
+pio run -d dut -t upload --upload-port COM3
 ```
 *(Alternatively, switch between `env:tester` and `env:dut` using the PlatformIO environment switcher in VS Code).*
 
