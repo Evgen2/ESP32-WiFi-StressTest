@@ -1,18 +1,18 @@
 # ESP32-WiFi-StressTest
 
-**Language:** English | [–ÛÒÒÍËÈ](README.ru.md)
+**Language:** English | [–†—É—Å—Å–∫–∏–π](README.ru.md)
 
-A two-board hardware test bench built to spot defective or worn-out ESP32 modulesósuch as boards with drifting 40 MHz crystals, weak 3.3 V LDO regulators, degraded RF paths, or faulty CPU/SRAM/Flash chips.
+A two-board hardware test bench built to spot defective or worn-out ESP32 modulesÔøΩsuch as boards with drifting 40 MHz crystals, weak 3.3 V LDO regulators, degraded RF paths, or faulty CPU/SRAM/Flash chips.
 
 ## Target Symptoms
 Counterfeit or degraded ESP32 boards often flash normally and work as Wi-Fi stations (`STA`), yet fail when acting as an access point (`SoftAP` / Captive Portal):
 - Client devices stall while requesting a DHCP address.
 - Saved Wi-Fi passwords get rejected due to WPA2 4-way handshake timeouts.
-- UDP packet loss spikes after 1ñ3 minutes of thermal warm-up and a warm reboot under full load (`240 MHz`, `WIFI_PS_NONE`, `19.5 dBm`).
+- UDP packet loss spikes after 1ÔøΩ3 minutes of thermal warm-up and a warm reboot under full load (`240 MHz`, `WIFI_PS_NONE`, `19.5 dBm`).
 
 ## Repository Layout
-- `dut/` ó Target firmware running a SoftAP, UDP echo server on port `4210`, `cpu_test` / `mem_test` diagnostics, `RTC_NOINIT_ATTR` profile storage, and MAC session locking.
-- `tester/` ó Reference controller firmware handling automatic DUT detection, two-stage stress testing, `BUSY:<MAC>` conflict reporting, and 100-point grading (`bench_stats`).
+- `dut/` ÔøΩ Target firmware running a SoftAP, UDP echo server on port `4210`, `cpu_test` / `mem_test` diagnostics, `RTC_NOINIT_ATTR` profile storage, and MAC session locking.
+- `tester/` ÔøΩ Reference controller firmware handling automatic DUT detection, two-stage stress testing, `BUSY:<MAC>` conflict reporting, and 100-point grading (`bench_stats`).
 
 ## How the Bench Works
 
@@ -37,10 +37,10 @@ Board quality is scored from **0 to 100** after Stage 1 without depending on dis
 - **Hard FAIL Overrides:** Any `CPU/MEM` hardware error, post-reboot batch pass rate `< 65%`, total UDP loss `> 10%`, or cycle success rate `< 90%` forces `FAIL` (`Grade F`).
 
 ### Grade Scale
-- **90ñ100 ó PASS (Grade A):** Reference-grade unit; stable 40 MHz crystal, fast DHCP, zero hot-reboot loss.
-- **75ñ89 ó PASS (Grade B):** Good working unit; minor thermal latency drift under peak load.
-- **60ñ74 ó PASS (Grade C):** Marginal unit; noticeable thermal drift, avoid for critical deployments.
-- **0ñ59 ó FAIL (Grade F):** Defective unit; unstable RF path, weak 3.3 V LDO, or post-reboot drops.
+- **90ÔøΩ100 ÔøΩ PASS (Grade A):** Reference-grade unit; stable 40 MHz crystal, fast DHCP, zero hot-reboot loss.
+- **75ÔøΩ89 ÔøΩ PASS (Grade B):** Good working unit; minor thermal latency drift under peak load.
+- **60ÔøΩ74 ÔøΩ PASS (Grade C):** Marginal unit; noticeable thermal drift, avoid for critical deployments.
+- **0ÔøΩ59 ÔøΩ FAIL (Grade F):** Defective unit; unstable RF path, weak 3.3 V LDO, or post-reboot drops.
 
 ## Flashing & Serial Output
 Use PlatformIO to upload each firmware environment to its respective USB serial port, then open the tester monitor at `115200` baud:
@@ -51,12 +51,12 @@ pio run -d dut -t upload --upload-port COM3
 ```
 
 ## Onboard LED Indicators (GPIO 2)
-- **DUT ó Fast flash (`150 ms`):** Waiting for a tester or Stage 1 failed (`FAIL`).
-- **DUT ó Slow pulse (`1000 ms`):** Stage 1 passed (`PASS`).
-- **Tester ó Slow pulse (`1000 ms`):** Scanning for the target SoftAP.
-- **Tester ó Short flickers:** Active connection and UDP ping burst running.
-- **Tester ó Steady on (`2 s`):** Current batch succeeded.
-- **Tester ó Fast flash (`150 ms`):** Batch failed or target is locked by another tester (`BUSY`).
+- **DUT ÔøΩ Fast flash (`150 ms`):** Waiting for a tester or Stage 1 failed (`FAIL`).
+- **DUT ÔøΩ Slow pulse (`1000 ms`):** Stage 1 passed (`PASS`).
+- **Tester ÔøΩ Slow pulse (`1000 ms`):** Scanning for the target SoftAP.
+- **Tester ÔøΩ Short flickers:** Active connection and UDP ping burst running.
+- **Tester ÔøΩ Steady on (`2 s`):** Current batch succeeded.
+- **Tester ÔøΩ Fast flash (`150 ms`):** Batch failed or target is locked by another tester (`BUSY`).
 
 ## Credits
 Stress-testing methodology, RF/LDO failure diagnostics, and firmware co-developed with **Google Gemini**.
