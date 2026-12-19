@@ -2,6 +2,8 @@
 #pragma once
 #include <Arduino.h>
 
+#define TESTER_FW_VERSION "0.0.2"
+
 const int CYCLES_PER_BATCH = 5;
 const int PACKETS_PER_CYCLE = 50;
 const uint32_t WARMUP_DURATION_MS = 180000;     // 3 минуты прогрева на Этапе 1

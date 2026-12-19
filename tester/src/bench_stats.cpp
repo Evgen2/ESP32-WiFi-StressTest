@@ -265,7 +265,8 @@ bool DutStats::processBatchStage2(int batchSuccess, uint32_t batchConnectMs,
 void DutStats::printFinalMatrixTable() {
   uint32_t elapsedMin = (millis() - firstSeenMs) / 60000;
   Serial.println("\n================ НАКОПИТЕЛЬНАЯ СВОДНАЯ ТАБЛИЦА ================");
-  Serial.printf("DUT MAC: %02X:%02X:%02X:%02X:%02X:%02X | Этап 1: %s (%d/100, Grade %c) | Кругов: %lu | Время: %lu мин\n",
+  Serial.printf("Tester v%s | DUT MAC: %02X:%02X:%02X:%02X:%02X:%02X | Этап 1: %s (%d/100, Grade %c) | Кругов: %lu | Время: %lu мин\n",
+                TESTER_FW_VERSION,
                 bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5],
                 stage1Pass ? "PASS" : "FAIL", stage1Score, stage1Grade,
                 matrixRound, elapsedMin);

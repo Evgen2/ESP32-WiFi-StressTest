@@ -19,6 +19,19 @@ const char* TARGET_PASS = "12345678";
 const uint16_t UDP_PORT = 4210;
 const int LED_PIN = 2;
 
+const char* wifiStatusToStr(wl_status_t st) {
+  switch (st) {
+    case WL_IDLE_STATUS:     return "IDLE";
+    case WL_NO_SSID_AVAIL:   return "NO_SSID (точка не видна)";
+    case WL_SCAN_COMPLETED:  return "SCAN_DONE";
+    case WL_CONNECTED:       return "CONNECTED (ожидание DHCP)";
+    case WL_CONNECT_FAILED:  return "CONNECT_FAILED (срыв WPA2)";
+    case WL_CONNECTION_LOST: return "CONNECTION_LOST";
+    case WL_DISCONNECTED:    return "DISCONNECTED (таймаут)";
+    default:                 return "UNKNOWN";
+  }
+}
+
 WiFiUDP udp;
 DutStats stats;
 uint32_t lastParsedCpuIdx = 0;
@@ -70,7 +83,7 @@ void blinkLed(uint32_t durationMs, uint32_t intervalMs) {
   }
 }
 
-bool connectWithRetry(uint32_t& outDurationMs) {
+bool connectWithRetry(uint32_t& outDurationMs, int cycleNum = 0) {
   for (int attempt = 1; attempt <= 2; attempt++) {
     WiFi.disconnect(false, false);
     delay(700);
@@ -86,6 +99,12 @@ bool connectWithRetry(uint32_t& outDurationMs) {
       delay(20);
     }
     outDurationMs = millis() - tStart;
+
+    if (cycleNum > 0) {
+      Serial.printf("  [Цикл %d/%d | Попытка %d/2] Срыв за %lu мс -> Статус: %s (%d)\n",
+                    cycleNum, CYCLES_PER_BATCH, attempt, outDurationMs,
+                    wifiStatusToStr(WiFi.status()), WiFi.status());
+    }
   }
   return false;
 }
@@ -116,7 +135,7 @@ void setup() {
   delay(1000);
 
   Serial.println("\n==========================================");
-  Serial.println("  TWO-STAGE ESP32 RF BENCH TESTER READY   ");
+  Serial.printf ("  TWO-STAGE ESP32 RF BENCH TESTER v%s   \n", TESTER_FW_VERSION);
   Serial.println("==========================================");
 
   WiFi.persistent(false);
@@ -137,14 +156,14 @@ void loop() {
   for (int cycle = 1; cycle <= CYCLES_PER_BATCH; cycle++) {
     digitalWrite(LED_PIN, HIGH);
     uint32_t connectDuration = 0;
-    bool connected = connectWithRetry(connectDuration);
+    bool connected = connectWithRetry(connectDuration, cycle);
     digitalWrite(LED_PIN, LOW);
 
     if (!connected) {
       stats.recordCycleFail();
-      if (stats.stage == 1 && stats.hasBssid) {
-        Serial.printf("[%d/%d] [FAIL] Срыв подключения/DHCP после ретрая! Статус: %d (%lu мс)\n",
-                      cycle, CYCLES_PER_BATCH, WiFi.status(), connectDuration);
+      if (stats.stage == 1) {
+        Serial.printf("[%d/%d] [FAIL] Подключение/DHCP не удалось! Последний статус: %s\n",
+                      cycle, CYCLES_PER_BATCH, wifiStatusToStr(WiFi.status()));
       }
       continue;
     }
@@ -322,4 +341,6 @@ void loop() {
       WiFi.disconnect(false, false);
     }
   }
+
+  delay(1);
 }

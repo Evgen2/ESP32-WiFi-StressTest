@@ -1,62 +1,44 @@
-# ESP32-WiFi-StressTest
+# ESP32-WiFi-StressTest (v0.0.2)
 
 **Language:** English | [Русский](README.ru.md)
 
-A two-board hardware test bench built to spot defective or worn-out ESP32 modules�such as boards with drifting 40 MHz crystals, weak 3.3 V LDO regulators, degraded RF paths, or faulty CPU/SRAM/Flash chips.
+A dual-node hardware test bench designed to uncover faulty or marginal ESP32 boards—including modules with thermally drifting 40 MHz crystals, weak 3.3 V LDO regulators, degraded RF paths, or defective CPU/SRAM/Flash chips.
 
-## Target Symptoms
-Counterfeit or degraded ESP32 boards often flash normally and work as Wi-Fi stations (`STA`), yet fail when acting as an access point (`SoftAP` / Captive Portal):
-- Client devices stall while requesting a DHCP address.
-- Saved Wi-Fi passwords get rejected due to WPA2 4-way handshake timeouts.
-- UDP packet loss spikes after 1�3 minutes of thermal warm-up and a warm reboot under full load (`240 MHz`, `WIFI_PS_NONE`, `19.5 dBm`).
+## Why Boards Fail in Real Deployments
+Substandard or worn ESP32 modules often pass basic flashing and work fine in station mode (`STA`), yet break down as access points (`SoftAP` / Captive Portal):
+- Client devices hang while waiting for a DHCP lease.
+- WPA2 4-way handshakes time out and reject valid passwords.
+- Beacon visibility and UDP throughput collapse under full load (`240 MHz`, `19.5 dBm`) or after a warm reboot.
 
-## Repository Layout
-- `dut/` � Target firmware running a SoftAP, UDP echo server on port `4210`, `cpu_test` / `mem_test` diagnostics, `RTC_NOINIT_ATTR` profile storage, and MAC session locking.
-- `tester/` � Reference controller firmware handling automatic DUT detection, two-stage stress testing, `BUSY:<MAC>` conflict reporting, and 100-point grading (`bench_stats`).
+## Project Structure
+- `dut/` — Target firmware (`v0.0.2`): runs `SoftAP` + Captive Portal load (`WIFI_AP_STA`, DNS/HTTP, dual-core background stress), UDP echo on port `4210`, hardware diagnostics (`cpu_test`, `mem_test`), system telemetry (`dut_sys` reporting firmware, chip revision, Arduino core, and ESP-IDF versions), and ARP-based MAC session locking.
+- `tester/` — Controller firmware (`v0.0.2`): handles automatic DUT discovery, failure reason diagnostics (`NO_SSID`, `CONNECT_FAILED`, DHCP timeouts), two-stage testing, `BUSY:<MAC>` conflict handling, and 100-point scoring (`bench_stats`).
 
-## How the Bench Works
+## Framework Sensitivity Note (Arduino 2.x vs 3.x)
+Testing across real hardware batches shows three distinct board grades:
+1. **Reference Grade:** Passes on both `espressif32@6.13.0` (Arduino 2.0.17 / IDF 4.4) and Arduino 3.x (IDF 5.x) with 95–100 points.
+2. **Marginal LDO / Crystal:** Fails under tight `loop()` load on `espressif32@6.13.0`, though newer PHY compensation in Arduino 3.x may mask the hardware weakness.
+3. **Hard Hardware Defect:** Fails on both Arduino 2.x and Arduino 3.x regardless of `loop()` delays.
 
-### 1. Auto-Detection & Session Lock
-- When a new `BSSID` appears, the tester resets its counters and forces the DUT into peak load (`CMD:CFG:240,0,78` > `240 MHz`, `WIFI_PS_NONE`, `19.5 dBm`), waiting for `ACK_CFG`.
-- The DUT saves the first tester's MAC address in `RTC_NOINIT_ATTR` and keeps the lock across warm reboots. Any second tester trying to connect receives `BUSY:<OWNER_MAC>` until the active tester stays idle for 30 seconds.
+For strict quality control of boards intended for Arduino 2.x / AutoConnect deployments, build `dut/` with `platform = espressif32@6.13.0`.
 
-### 2. Stage 1: 3-Minute Warm-Up & Hot Reboot
-1. **Thermal Load (180 s):** Runs 5-cycle batches. Each cycle performs a cold connection (`WiFi.persistent(false)`, `WiFi.disconnect(false, false)`), times the WPA2 + DHCP handshake, and sends 50 UDP ping packets. Batch 1 also triggers `CMD:CPUTEST` and `CMD:MEMTEST`.
-2. **Hot Reboot:** After 180 seconds, the tester sends `CMD:REBOOT`. Because the `240 MHz / PS_NONE / 19.5 dBm` profile survives in RTC memory, RF calibration runs hot.
-3. **Verification (3 Batches):** Measures post-reboot stability to compute the final score.
+## Test Workflow & Grading
 
-### 3. Stage 2: Continuous 6-Preset Matrix
-Once Stage 1 finishes, the tester loops through 6 configurations (`240/160/80 MHz`, modem sleep `OFF/ON`, and `19.5/11.0 dBm` TX power) and prints a cumulative summary to the serial console.
-## Scoring & Rejection Criteria (RSSI-Independent)
-Board quality is scored from **0 to 100** after Stage 1 without depending on distance (`RSSI`):
-- **Base Score:** `100` points.
-- **UDP Packet Loss:** `-5` points per `1%` packet loss (up to `-50` points).
-- **Mean WPA2 + DHCP Latency:** `0` penalty up to `1250 ms`, then `-1` point per `80 ms` above `1250 ms` (up to `-25` points).
-- **Connection Jitter (`Max - Min`):** `0` penalty up to `700 ms` (tolerates normal 2.4 GHz air collisions), then `-1` point per `150 ms` (up to `-15` points).
-- **Dropped Cycles:** `-5` points per failed connection cycle (up to `-10` points).
-- **Hard FAIL Overrides:** Any `CPU/MEM` hardware error, post-reboot batch pass rate `< 65%`, total UDP loss `> 10%`, or cycle success rate `< 90%` forces `FAIL` (`Grade F`).
+### 1. Lock & Stage 1 (180 s + Hot Reboot)
+- The controller sets the target board to peak load (`240 MHz`, no modem sleep, `19.5 dBm`) and locks the session by ARP MAC address (`BUSY:<MAC>` is returned to any competing controller).
+- After 180 seconds of 5-cycle batches (WPA2 + DHCP timing, 50 UDP pings, CPU/MEM checks), the target reboots hot (`CMD:REBOOT`) with its RTC profile intact, followed by 3 verification batches.
 
-### Grade Scale
-- **90�100 � PASS (Grade A):** Reference-grade unit; stable 40 MHz crystal, fast DHCP, zero hot-reboot loss.
-- **75�89 � PASS (Grade B):** Good working unit; minor thermal latency drift under peak load.
-- **60�74 � PASS (Grade C):** Marginal unit; noticeable thermal drift, avoid for critical deployments.
-- **0�59 � FAIL (Grade F):** Defective unit; unstable RF path, weak 3.3 V LDO, or post-reboot drops.
+### 2. Stage 2 (6-Preset Matrix)
+- Loops continuously across 6 configurations (`240/160/80 MHz`, modem sleep `OFF/ON`, `19.5/11.0 dBm`) and prints cumulative pass rates, latency, and temperature drift (`dT`).
 
-## Flashing & Serial Output
-Use PlatformIO to upload each firmware environment to its respective USB serial port, then open the tester monitor at `115200` baud:
+### 3. RSSI-Independent Scoring (0–100)
+- Starts at `100` points; deducts `-5` per `1%` UDP loss (max `-50`), `-1` per `80 ms` average handshake above `1250 ms` (max `-25`), `-1` per `150 ms` jitter above `700 ms` (max `-15`), and `-5` per dropped cycle (max `-10`).
+- **Grades:** `90–100` (**A / PASS**), `75–89` (**B / PASS**), `60–74` (**C / PASS**), `< 60` or critical hardware/loss thresholds (**F / FAIL**).
 
-```bash
-pio run -d tester -t upload --upload-port COM4
-pio run -d dut -t upload --upload-port COM3
-```
-
-## Onboard LED Indicators (GPIO 2)
-- **DUT � Fast flash (`150 ms`):** Waiting for a tester or Stage 1 failed (`FAIL`).
-- **DUT � Slow pulse (`1000 ms`):** Stage 1 passed (`PASS`).
-- **Tester � Slow pulse (`1000 ms`):** Scanning for the target SoftAP.
-- **Tester � Short flickers:** Active connection and UDP ping burst running.
-- **Tester � Steady on (`2 s`):** Current batch succeeded.
-- **Tester � Fast flash (`150 ms`):** Batch failed or target is locked by another tester (`BUSY`).
+## Build & LED Guide
+- Upload with PlatformIO (`pio run -d tester -t upload` / `pio run -d dut -t upload`) and open serial monitor at `115200` baud.
+- **GPIO 2 LED:** Fast blink (`150 ms`) = idle/fail/busy; slow pulse (`1000 ms`) = scanning/passed; steady (`2 s`) = batch passed.
 
 ## Credits
 Stress-testing methodology, RF/LDO failure diagnostics, and firmware co-developed with **Google Gemini**.
+
